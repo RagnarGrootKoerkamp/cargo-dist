@@ -451,7 +451,7 @@ pub struct CargoBuildStep {
     /// The --profile to pass
     pub profile: String,
     /// The value to set for RUSTFLAGS
-    pub rustflags: String,
+    pub rustflags: Option<String>,
     /// Binaries we expect from this build
     pub expected_binaries: Vec<BinaryIdx>,
     /// The working directory to run the build in

@@ -70,7 +70,7 @@ impl<'a> DistGraphBuilder<'a> {
         let mut builds = vec![];
         for (target_triple, binaries) in targets {
             let target = target_triple.parse()?;
-            let mut rustflags = std::env::var("RUSTFLAGS").unwrap_or_default();
+            let mut rustflags = std::env::var("RUSTFLAGS").ok();
 
             // FIXME: is there a more principled way for us to add things to RUSTFLAGS
             // without breaking everything. Cargo has some builtin ways like keys
@@ -94,6 +94,7 @@ impl<'a> DistGraphBuilder<'a> {
             if self.inner.config.builds.cargo.msvc_crt_static
                 && target.environment == Environment::Msvc
             {
+                let rustflags = rustflags.get_or_insert_default();
                 rustflags.push_str(" -Ctarget-feature=+crt-static");
             }
 
@@ -101,6 +102,7 @@ impl<'a> DistGraphBuilder<'a> {
             // we can future-proof this by adding the flag now
             // See: https://github.com/axodotdev/cargo-dist/issues/486
             if target.environment == Environment::Musl {
+                let rustflags = rustflags.get_or_insert_default();
                 rustflags.push_str(" -Ctarget-feature=+crt-static -Clink-self-contained=yes");
             }
 
@@ -166,7 +168,7 @@ impl<'a> DistGraphBuilder<'a> {
 pub fn make_build_cargo_target_command(
     host: &Triple,
     cargo_cmd: &str,
-    rustflags: &str,
+    rustflags: &Option<String>,
     step: &CargoBuildStep,
     auditable: bool,
 ) -> DistResult<Cmd> {
@@ -217,9 +219,13 @@ pub fn make_build_cargo_target_command(
         .arg("--message-format=json-render-diagnostics")
         .arg("--target")
         .arg(step.target_triple.as_str())
-        .env("RUSTFLAGS", rustflags)
         .current_dir(&step.working_dir)
         .stdout(std::process::Stdio::piped());
+
+    if let Some(rustflags) = rustflags {
+        command.env("RUSTFLAGS", rustflags);
+    }
+
     if !step.features.default_features {
         command.arg("--no-default-features");
     }
@@ -328,8 +334,18 @@ pub fn rustup_toolchain(dist_graph: &DistGraph, cmd: &RustupStep) -> DistResult<
 /// then append link flags to dist's rustflags.
 /// These ensure that Rust can find C libraries that may exist within
 /// each package's prefix.
-fn determine_brew_rustflags(base_rustflags: &str, environment: &SortedMap<&str, &str>) -> String {
-    format!("{base_rustflags} {}", calculate_ldflags(environment))
+fn determine_brew_rustflags(
+    base_rustflags: &Option<String>,
+    environment: &SortedMap<&str, &str>,
+) -> Option<String> {
+    if base_rustflags.is_none() && environment.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{} {}",
+        base_rustflags.as_ref().map_or("", |v| v),
+        calculate_ldflags(environment)
+    ))
 }
 
 #[cfg(test)]
@@ -343,7 +359,7 @@ mod tests {
     #[test]
     fn build_command_not_auditable() {
         let cargo_cmd = "cargo".to_string();
-        let rustflags = "--some-rust-flag".to_string();
+        let rustflags = Some("--some-rust-flag".to_string());
         let auditable = false;
 
         let features = CargoTargetFeatures {
@@ -355,7 +371,7 @@ mod tests {
             features,
             package: CargoTargetPackages::Workspace,
             profile: "release".to_string(),
-            rustflags: "--this-rust-flag-gets-ignored".to_string(),
+            rustflags: Some("--this-rust-flag-gets-ignored".to_string()),
             expected_binaries: vec![],
             working_dir: ".".to_string().into(), // this feels mildly cursed -duckinator.
         };
@@ -378,7 +394,7 @@ mod tests {
     #[test]
     fn build_command_auditable() {
         let cargo_cmd = "cargo".to_string();
-        let rustflags = "--some-rust-flag".to_string();
+        let rustflags = Some("--some-rust-flag".to_string());
         let auditable = true;
 
         let features = CargoTargetFeatures {
@@ -390,7 +406,7 @@ mod tests {
             features,
             package: CargoTargetPackages::Workspace,
             profile: "release".to_string(),
-            rustflags: "--this-rust-flag-gets-ignored".to_string(),
+            rustflags: Some("--this-rust-flag-gets-ignored".to_string()),
             expected_binaries: vec![],
             working_dir: ".".to_string().into(), // this feels mildly cursed -duckinator.
         };
